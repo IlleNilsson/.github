@@ -1,5 +1,10 @@
 name: Rust verification
 
+# A module of the Xmip estate builds only inside the estate: it takes its
+# version, license, edition, lints and toolchain from the estate root
+# (ADR-0016, amendment 2026-11-27). So this checks out the estate with every
+# submodule, puts the calling repository's commit at its mount, and verifies
+# that one crate in the estate's one workspace.
 on:
   workflow_call:
 
@@ -8,30 +13,57 @@ permissions:
 
 jobs:
   verify:
-    name: Verify Rust repository
+    name: Verify the module inside the estate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - name: Check out the estate with every submodule
+        uses: actions/checkout@v7
+        with:
+          repository: IlleNilsson/Xmip
+          submodules: recursive
+          path: estate
 
-      - name: Install Rust stable
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Put the calling commit at its mount
+        id: mount
+        shell: bash
+        working-directory: estate
+        run: |
+          wanted="https://github.com/${GITHUB_REPOSITORY,,}"
+          # git runs the loop's body under sh, so POSIX only in it.
+          mount=$(git submodule foreach --recursive --quiet '
+            url=$(git config --get remote.origin.url | tr "[:upper:]" "[:lower:]")
+            url=${url%.git}
+            if [ "$url" = "'"$wanted"'" ]; then echo "$displaypath"; fi
+          ')
+          if [ -z "$mount" ]; then
+            echo "::error::${GITHUB_REPOSITORY} is not mounted in the estate"
+            exit 1
+          fi
+          git -C "$mount" fetch --depth 1 origin "$GITHUB_SHA"
+          git -C "$mount" checkout --detach FETCH_HEAD
+          echo "path=$mount" >> "$GITHUB_OUTPUT"
 
-      - name: Select Rust stable
-        run: rustup default stable
+      - name: Install the estate's toolchain
+        working-directory: estate
+        run: rustup toolchain install
 
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        working-directory: estate/${{ steps.mount.outputs.path }}
+        run: cargo fmt --check
 
       - name: Analyze targets without producing linked binaries
+        working-directory: estate/${{ steps.mount.outputs.path }}
         run: cargo check --all-targets --all-features
 
       - name: Lint targets
+        working-directory: estate/${{ steps.mount.outputs.path }}
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Compile and link targets
+        working-directory: estate/${{ steps.mount.outputs.path }}
         run: cargo build --all-targets --all-features
 
       - name: Compile, link and run tests
+        working-directory: estate/${{ steps.mount.outputs.path }}
         run: cargo test --all-targets --all-features
