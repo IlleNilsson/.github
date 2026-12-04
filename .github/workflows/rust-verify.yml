@@ -20,7 +20,7 @@ jobs:
       - name: Check out the estate with every submodule
         uses: actions/checkout@v7
         with:
-          repository: IlleNilsson/Xmip
+          repository: xmip-io/Xmip
           submodules: recursive
           path: estate
 
