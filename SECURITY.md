@@ -4,9 +4,9 @@ Xmip is under active architectural development. Security reports should be handl
 
 ## Reporting a vulnerability
 
-Do not open a public issue containing exploit details, credentials, secrets, private keys, personal data or instructions that would enable abuse.
+Do not open a public issue containing exploit details, secrets (passwords, keys, certificates' private keys), tokens, personal data or instructions that would enable abuse.
 
-Report the vulnerability to the project owner through a private GitHub security advisory when available. Include:
+Report it privately through GitHub: on [xmip-io/Xmip's Security tab](https://github.com/xmip-io/Xmip/security), choose **Report a vulnerability**, whichever of Xmip's repositories it affects. Only the owner sees the report until an advisory is published. Include:
 
 - affected repository and version or commit;
 - affected platform and runtime;

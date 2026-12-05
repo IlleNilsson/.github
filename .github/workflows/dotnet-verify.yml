@@ -1,0 +1,125 @@
+name: .NET verification
+
+# A .NET module of the Xmip estate builds only inside the estate: it
+# references Xmip.Abi and Xmip.Surface by project path in the composed
+# estate (ADR-0052, amendment 2026-11-16), and its global.json names the
+# estate's one SDK, which the estate holds every .NET repository to
+# (ADR-0014, amendment 2026-11-12). So this checks out the estate with every
+# submodule, puts the calling repository's commit at its mount, and restores,
+# builds and tests the module's projects there, as a landing does.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify the module inside the estate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the estate with every submodule
+        uses: actions/checkout@v7
+        with:
+          repository: xmip-io/Xmip
+          submodules: recursive
+          path: estate
+
+      - name: Put the calling commit at its mount
+        id: mount
+        shell: bash
+        working-directory: estate
+        run: |
+          wanted="https://github.com/${GITHUB_REPOSITORY,,}"
+          # git runs the loop's body under sh, so POSIX only in it.
+          mount=$(git submodule foreach --recursive --quiet '
+            url=$(git config --get remote.origin.url | tr "[:upper:]" "[:lower:]")
+            url=${url%.git}
+            if [ "$url" = "'"$wanted"'" ]; then echo "$displaypath"; fi
+          ')
+          if [ -z "$mount" ]; then
+            echo "::error::${GITHUB_REPOSITORY} is not mounted in the estate"
+            exit 1
+          fi
+          git -C "$mount" fetch --depth 1 origin "$GITHUB_SHA"
+          git -C "$mount" checkout --detach FETCH_HEAD
+          echo "path=$mount" >> "$GITHUB_OUTPUT"
+
+      - name: Install the estate's SDK, as the module's global.json names it
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: estate/${{ steps.mount.outputs.path }}/global.json
+
+      # Every project the module's own repository tracks: a repository nested
+      # in it is a module of its own, and a `dotnet new` template's content,
+      # a folder holding .template.config, is no project to build. Tracked
+      # files only, so no build output is read.
+      - name: Find the module's projects
+        id: projects
+        shell: bash
+        working-directory: estate/${{ steps.mount.outputs.path }}
+        run: |
+          own=()
+          while IFS= read -r project; do
+            folder=$(dirname "$project")
+            while [ "$folder" != "." ] && [ ! -d "$folder/.template.config" ]; do
+              folder=$(dirname "$folder")
+            done
+            if [ "$folder" = "." ]; then own+=("$project"); fi
+          done < <(git ls-files -- '*.csproj')
+          if [ "${#own[@]}" -eq 0 ]; then
+            echo "::error::${GITHUB_REPOSITORY} holds no .NET project: nothing to build or test"
+            exit 1
+          fi
+          {
+            echo "list<<XMIP_PROJECTS"
+            printf '%s\n' "${own[@]}"
+            echo "XMIP_PROJECTS"
+          } >> "$GITHUB_OUTPUT"
+
+      # Directory.Build.props asks for a lock file; a restore that resolves
+      # differently from the lock is a failure here, not a drift.
+      - name: Restore every project from its lock file
+        shell: bash
+        working-directory: estate/${{ steps.mount.outputs.path }}
+        env:
+          PROJECTS: ${{ steps.projects.outputs.list }}
+        run: |
+          mapfile -t projects <<< "$PROJECTS"
+          for project in "${projects[@]}"; do
+            dotnet restore "$project" --locked-mode
+          done
+
+      - name: Build every project
+        shell: bash
+        working-directory: estate/${{ steps.mount.outputs.path }}
+        env:
+          PROJECTS: ${{ steps.projects.outputs.list }}
+        run: |
+          mapfile -t projects <<< "$PROJECTS"
+          for project in "${projects[@]}"; do
+            dotnet build "$project" --no-restore --configuration Release
+          done
+
+      # A test project is named `*.Test.csproj`, singular, like every test
+      # file in the estate. A module with none builds and has no tests to run.
+      - name: Run every test project
+        shell: bash
+        working-directory: estate/${{ steps.mount.outputs.path }}
+        env:
+          PROJECTS: ${{ steps.projects.outputs.list }}
+        run: |
+          mapfile -t projects <<< "$PROJECTS"
+          tested=0
+          for project in "${projects[@]}"; do
+            case "$project" in
+              *.Test.csproj)
+                dotnet test "$project" --no-build --configuration Release
+                tested=$((tested + 1))
+                ;;
+            esac
+          done
+          if [ "$tested" -eq 0 ]; then
+            echo "::notice::${GITHUB_REPOSITORY} builds; no tests to run"
+          fi

@@ -15,6 +15,6 @@ The authoritative Xmip integration and architecture repository remains [xmip-io/
 
 This repository contains contribution, security, support, issue and pull-request defaults. It contains no Xmip product source.
 
-The reusable Rust verification workflow is versioned through the `v1` branch and can run only when another repository calls it. The template provides a manual-only caller; neither workflow has a push, pull-request or scheduled trigger.
+The reusable verification workflows, `rust-verify.yml` for a Rust module and `dotnet-verify.yml` for a .NET module, are versioned through the `v1` branch and can run only when another repository calls them. Each checks out the estate, puts the calling commit at its mount and verifies the module there, since a module builds only inside the estate. Each template provides a manual-only caller; no workflow has a push, pull-request or scheduled trigger.
 
-The ordered verification stages are formatting, semantic analysis, linting, compilation and linking, and test execution. Packaging and publishing are intentionally absent.
+The ordered verification stages are, for Rust, formatting, semantic analysis, linting, compilation and linking, and test execution, with the toolchain the estate root names; for .NET, restore from the lock file, build and test execution, with the SDK the module's `global.json` names, the estate's one. Packaging and publishing are intentionally absent.
